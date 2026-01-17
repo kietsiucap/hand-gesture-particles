@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Three.js Hand-Gesture Particle Sphere</title>
+  <style>
+    :root{
+      --bg:#0b0f1a;
+      --panel: rgba(255,255,255,.08);
+      --panel2: rgba(255,255,255,.12);
+      --text: rgba(255,255,255,.92);
+      --muted: rgba(255,255,255,.62);
+      --stroke: rgba(255,255,255,.14);
+      --shadow: 0 18px 60px rgba(0,0,0,.55);
+    }
+    html,body{height:100%; margin:0; background: radial-gradient(1200px 900px at 30% 20%, #182044 0%, var(--bg) 55%, #060912 100%); color:var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial; overflow:hidden;}
+    #app{position:fixed; inset:0;}
+    canvas{display:block; width:100%; height:100%;}
+    .ui{
+      position:fixed; left:18px; top:18px;
+      padding:14px 14px 12px;
+      border:1px solid var(--stroke);
+      background: linear-gradient(180deg, var(--panel) 0%, rgba(255,255,255,.05) 100%);
+      border-radius:16px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      max-width: 320px;
+    }
+    .row{display:flex; align-items:center; gap:10px; margin:10px 0;}
+    .title{font-size:14px; font-weight:650; letter-spacing:.2px; margin:0 0 4px 0;}
+    .sub{font-size:12px; color:var(--muted); margin:0 0 10px 0; line-height:1.35;}
+    label{font-size:12px; color:var(--muted);}
+    input[type="color"]{
+      width:44px; height:32px; padding:0; border:none; background:transparent; cursor:pointer;
+    }
+    .pill{
+      display:inline-flex; align-items:center; gap:8px;
+      padding:8px 10px;
+      border-radius:999px;
+      border:1px solid var(--stroke);
+      background: rgba(255,255,255,.06);
+      font-size:12px; color:var(--muted);
+      user-select:none;
+    }
+    .dot{width:8px; height:8px; border-radius:50%; background:#22c55e; box-shadow:0 0 18px rgba(34,197,94,.35);}
+    .dot.off{background:#ef4444; box-shadow:0 0 18px rgba(239,68,68,.28);}
+    .meter{
+      height:6px; border-radius:999px; overflow:hidden;
+      background: rgba(255,255,255,.07);
+      border:1px solid rgba(255,255,255,.10);
+      flex:1;
+    }
+    .bar{height:100%; width:0%; background: rgba(255,255,255,.55);}
+    .tiny{font-size:11px; color:var(--muted); margin-top:8px;}
+    .kbd{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size:11px;
+      padding:2px 6px;
+      border-radius:8px;
+      border:1px solid rgba(255,255,255,.16);
+      background: rgba(255,255,255,.06);
+      color: rgba(255,255,255,.72);
+    }
+    .videoWrap{
+      position:fixed; right:18px; top:18px;
+      width:220px; aspect-ratio: 4/3;
+      border-radius:16px;
+      border:1px solid var(--stroke);
+      overflow:hidden;
+      background: rgba(255,255,255,.06);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    video{width:100%; height:100%; object-fit:cover; transform: scaleX(-1); opacity:.95;}
+    .hint{
+      position:fixed; left:18px; bottom:18px;
+      padding:10px 12px;
+      border-radius:14px;
+      border:1px solid var(--stroke);
+      background: rgba(255,255,255,.06);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: rgba(255,255,255,.75);
+      font-size:12px;
+      box-shadow: var(--shadow);
+    }
+    a{color: rgba(255,255,255,.8);}
+  </style>
+
+  <!-- MediaPipe (Hands + camera utils). These define global objects: Hands, Camera -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div class="ui">
+    <p class="title">Hạt 3D điều khiển bằng 2 tay</p>
+    <p class="sub">
+      Đưa <b>hai bàn tay</b> vào khung hình. <br/>
+      <b>Khép tay</b> → thu gọn (hình cầu) · <b>Căng tay</b> → mở rộng + thu phóng.
+    </p>
+
+    <div class="row" style="align-items:flex-start">
+      <label for="color">Màu hạt</label>
+      <input id="color" type="color" value="#8b5cf6" />
+      <div class="pill" title="Trạng thái nhận diện">
+        <span id="statusDot" class="dot off"></span>
+        <span id="statusText">Chưa thấy 2 tay</span>
+      </div>
+    </div>
+
+    <div class="row">
+      <label style="min-width:88px;">Mức mở rộng</label>
+      <div class="meter"><div id="bar" class="bar"></div></div>
+      <span id="pct" class="kbd">0%</span>
+    </div>
+
+    <div class="tiny">
+      Mẹo: giữ tay ổn định 0.5–1s để giảm rung. Bạn vẫn có thể <span class="kbd">kéo chuột</span> để xoay.
+    </div>
+  </div>
+
+  <div class="videoWrap" aria-label="Camera preview">
+    <video id="video" playsinline></video>
+  </div>
+
+  <div class="hint">
+    Nếu camera không chạy: kiểm tra quyền camera trong trình duyệt (HTTPS/localhost).
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.160.1/build/three.module.js";
+    import { OrbitControls } from "https://unpkg.com/three@0.160.1/examples/jsm/controls/OrbitControls.js";
+
+    // ---------- THREE SETUP ----------
+    const app = document.getElementById("app");
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    app.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(0, 0, 10);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.enablePan = false;
+    controls.enableZoom = false; // zoom bằng cử chỉ tay
+    controls.minDistance = 4;
+    controls.maxDistance = 40;
+
+    // Lights (subtle, helps depth)
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+    dir.position.set(2, 4, 3);
+    scene.add(dir);
+
+    // ---------- PARTICLE SYSTEM ----------
+    const COUNT = 7000;
+    const sphereRadius = 2.2;
+    const expandedRadius = 7.5;
+
+    // positions: collapsed (sphere) and expanded (noisy sphere / cloud)
+    const posSphere = new Float32Array(COUNT * 3);
+    const posExpanded = new Float32Array(COUNT * 3);
+    const posCurrent = new Float32Array(COUNT * 3);
+
+    function randomPointOnSphere(r) {
+      // uniform on sphere using u,v
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const x = r * Math.sin(phi) * Math.cos(theta);
+      const y = r * Math.sin(phi) * Math.sin(theta);
+      const z = r * Math.cos(phi);
+      return [x, y, z];
+    }
+
+    for (let i = 0; i < COUNT; i++) {
+      const [sx, sy, sz] = randomPointOnSphere(sphereRadius);
+      posSphere[i * 3 + 0] = sx;
+      posSphere[i * 3 + 1] = sy;
+      posSphere[i * 3 + 2] = sz;
+
+      // expanded: larger radius + jitter + slight swirl
+      const [ex, ey, ez] = randomPointOnSphere(expandedRadius * (0.6 + Math.random() * 0.5));
+      const jitter = 0.65;
+      posExpanded[i * 3 + 0] = ex + (Math.random() - 0.5) * jitter;
+      posExpanded[i * 3 + 1] = ey + (Math.random() - 0.5) * jitter;
+      posExpanded[i * 3 + 2] = ez + (Math.random() - 0.5) * jitter;
+
+      // init as sphere
+      posCurrent[i * 3 + 0] = sx;
+      posCurrent[i * 3 + 1] = sy;
+      posCurrent[i * 3 + 2] = sz;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(posCurrent, 3));
+
+    const material = new THREE.PointsMaterial({
+      color: new THREE.Color("#8b5cf6"),
+      size: 0.04,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+
+    const points = new THREE.Points(geom, material);
+    scene.add(points);
+
+    // subtle rotation group
+    const group = new THREE.Group();
+    scene.remove(points);
+    group.add(points);
+    scene.add(group);
+
+    // ---------- UI ----------
+    const colorInput = document.getElementById("color");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const bar = document.getElementById("bar");
+    const pct = document.getElementById("pct");
+
+    colorInput.addEventListener("input", (e) => {
+      material.color.set(e.target.value);
+    });
+
+    // ---------- HAND TRACKING (MediaPipe Hands) ----------
+    const videoEl = document.getElementById("video");
+
+    // "Expand" control based on distance between two hands (centers)
+    let targetExpand = 0;   // 0..1
+    let expand = 0;         // smoothed 0..1
+    let seenTwoHands = false;
+
+    // for stability / jitter reduction
+    const smooth = (current, target, amount) => current + (target - current) * amount;
+
+    function clamp01(x){ return Math.max(0, Math.min(1, x)); }
+
+    function handCenter(landmarks){
+      // average all landmarks
+      let x = 0, y = 0, z = 0;
+      for (let i = 0; i < landmarks.length; i++){
+        x += landmarks[i].x;
+        y += landmarks[i].y;
+        z += landmarks[i].z;
+      }
+      const n = landmarks.length;
+      return { x: x/n, y: y/n, z: z/n };
+    }
+
+    // Create MediaPipe Hands instance (global from script include)
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.7
+    });
+
+    hands.onResults((results) => {
+      const multi = results.multiHandLandmarks || [];
+      if (multi.length >= 2) {
+        const c0 = handCenter(multi[0]);
+        const c1 = handCenter(multi[1]);
+
+        // distance in normalized image space (x,y). Mirror doesn't affect distance.
+        const dx = c0.x - c1.x;
+        const dy = c0.y - c1.y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+
+        // Map dist -> expand factor
+        // Tune these for typical camera framing.
+        const minDist = 0.14;  // hands close
+        const maxDist = 0.70;  // hands far
+        targetExpand = clamp01((dist - minDist) / (maxDist - minDist));
+
+        seenTwoHands = true;
+      } else {
+        seenTwoHands = false;
+        // gently return to sphere when hands not both visible
+        targetExpand = smooth(targetExpand, 0, 0.06);
+      }
+    });
+
+    // Camera loop using MediaPipe Camera utils
+    const cam = new Camera(videoEl, {
+      onFrame: async () => {
+        await hands.send({ image: videoEl });
+      },
+      width: 640,
+      height: 480
+    });
+
+    // Start camera (will request permission)
+    cam.start().catch((err) => {
+      console.error(err);
+      statusDot.classList.add("off");
+      statusText.textContent = "Không truy cập được camera";
+    });
+
+    // ---------- ANIMATION LOOP ----------
+    const tmp = new THREE.Vector3();
+    const tmp2 = new THREE.Vector3();
+
+    function updateParticles(t){
+      // Interpolate between sphere and expanded
+      const a = expand;
+      const posAttr = geom.getAttribute("position");
+
+      // Slight breathing when expanded (subtle)
+      const breathe = 1 + 0.015 * Math.sin(t * 0.0015);
+
+      for (let i = 0; i < COUNT; i++) {
+        const i3 = i * 3;
+        const sx = posSphere[i3], sy = posSphere[i3+1], sz = posSphere[i3+2];
+        const ex = posExpanded[i3], ey = posExpanded[i3+1], ez = posExpanded[i3+2];
+
+        const x = sx + (ex - sx) * a;
+        const y = sy + (ey - sy) * a;
+        const z = sz + (ez - sz) * a;
+
+        posCurrent[i3]   = x * breathe;
+        posCurrent[i3+1] = y * breathe;
+        posCurrent[i3+2] = z * breathe;
+      }
+
+      posAttr.needsUpdate = true;
+    }
+
+    function updateUI(){
+      statusDot.classList.toggle("off", !seenTwoHands);
+      statusText.textContent = seenTwoHands ? "Đang thấy 2 tay" : "Chưa thấy 2 tay";
+      const p = Math.round(expand * 100);
+      bar.style.width = `${p}%`;
+      pct.textContent = `${p}%`;
+    }
+
+    function animate(t){
+      requestAnimationFrame(animate);
+
+      // smooth gesture response
+      expand = smooth(expand, targetExpand, 0.12);
+
+      // zoom camera based on expand
+      const camZ = THREE.MathUtils.lerp(8.5, 18.0, expand);
+      camera.position.z = smooth(camera.position.z, camZ, 0.10);
+
+      // rotate group a bit for depth
+      group.rotation.y += 0.0012;
+      group.rotation.x += 0.0006;
+
+      // tiny tilt based on expand (adds drama)
+      group.rotation.z = smooth(group.rotation.z, THREE.MathUtils.lerp(0.0, 0.12, expand), 0.06);
+
+      updateParticles(t);
+      updateUI();
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    animate(0);
+
+    // ---------- RESIZE ----------
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ---------- OPTIONAL: keyboard reset ----------
+    window.addEventListener("keydown", (e) => {
+      if (e.key.toLowerCase() === "r") {
+        targetExpand = 0;
+        expand = 0;
+        controls.reset();
+      }
+    });
+  </script>
+</body>
+</html>
